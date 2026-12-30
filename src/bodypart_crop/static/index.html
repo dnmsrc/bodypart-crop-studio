@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bodypart Crop Studio — 审批台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">BC</span>
+      <div>
+        <h1>Bodypart Crop Studio</h1>
+        <p class="sub">人体部位识别 · 无损裁切 · 人工审批</p>
+      </div>
+    </div>
+    <div class="job-picker">
+      <label for="job-select">任务</label>
+      <select id="job-select"></select>
+      <button class="btn ghost" id="btn-refresh" type="button" title="刷新任务与候选">刷新</button>
+      <button class="btn primary" id="btn-export-open" type="button">导出 PNG</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="progress-panel" id="job-panel">
+      <div class="progress-line">
+        <span class="badge" id="job-status">—</span>
+        <span id="job-progress-text">正在加载任务…</span>
+        <span class="spacer"></span>
+        <span id="job-counts" class="muted"></span>
+      </div>
+      <div class="progress-track" id="progress-track"><div class="progress-bar" id="job-progress-bar"></div></div>
+      <p class="error-text" id="job-error" hidden></p>
+    </section>
+
+    <section class="stats-row" id="stats-row">
+      <button class="stat-chip active" data-status="all" type="button">
+        <span class="stat-label">全部</span><strong id="count-all">0</strong>
+      </button>
+      <button class="stat-chip" data-status="pending" type="button">
+        <span class="stat-label">待审</span><strong id="count-pending">0</strong>
+      </button>
+      <button class="stat-chip keep" data-status="keep" type="button">
+        <span class="stat-label">保留</span><strong id="count-keep">0</strong>
+      </button>
+      <button class="stat-chip delete" data-status="delete" type="button">
+        <span class="stat-label">删除</span><strong id="count-delete">0</strong>
+      </button>
+      <button class="stat-chip warn" data-status="upscaled" type="button">
+        <span class="stat-label">需放大</span><strong id="count-upscaled">0</strong>
+      </button>
+    </section>
+
+    <section class="toolbar">
+      <div class="filter-group">
+        <label class="field">
+          <span>部位</span>
+          <select id="filter-target"><option value="all">全部部位</option></select>
+        </label>
+        <label class="field grow">
+          <span>搜索</span>
+          <input id="filter-search" type="search" placeholder="文件名 / 标签 / ID">
+        </label>
+      </div>
+      <div class="action-group">
+        <button class="btn ghost" id="btn-select-visible" type="button">全选当前</button>
+        <button class="btn ghost" id="btn-clear-selection" type="button">取消选择</button>
+        <span class="selection-count" id="selection-count">已选 0</span>
+        <button class="btn keep" id="btn-keep" type="button" title="快捷键 K">保留所选</button>
+        <button class="btn delete" id="btn-delete" type="button" title="快捷键 D">删除所选</button>
+        <button class="btn ghost" id="btn-reset-decision" type="button" title="快捷键 U">恢复待审</button>
+      </div>
+    </section>
+
+    <section id="empty-state" class="empty-state" hidden>
+      <h2>还没有候选</h2>
+      <p>先在终端运行扫描命令，或在页面右上角刷新已存在的任务。</p>
+      <pre><code>bodypart-crop scan -i /path/to/video-or-image --targets face,eyes,hand --size 512x512</code></pre>
+      <p class="muted">扫描完成后，本页面会自动显示候选卡片供批量审批。</p>
+    </section>
+
+    <section id="grid" class="grid" aria-live="polite"></section>
+  </main>
+
+  <div class="modal" id="lightbox" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card lightbox-card" role="dialog" aria-modal="true" aria-label="候选详情">
+      <button class="modal-close" type="button" data-close aria-label="关闭">×</button>
+      <div class="lightbox-images">
+        <figure>
+          <img id="lb-preview" alt="裁剪预览">
+          <figcaption>输出预览（目标分辨率裁切）</figcaption>
+        </figure>
+        <figure>
+          <img id="lb-context" alt="原始画面与检测框">
+          <figcaption>原画面：橙框=检测区域，绿框=裁切范围</figcaption>
+        </figure>
+      </div>
+      <div class="lightbox-meta">
+        <h3 id="lb-title">—</h3>
+        <dl id="lb-meta"></dl>
+        <div class="lightbox-actions">
+          <button class="btn keep" id="lb-keep" type="button">保留</button>
+          <button class="btn delete" id="lb-delete" type="button">删除</button>
+          <button class="btn ghost" id="lb-pending" type="button">设为待审</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="export-modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card export-card" role="dialog" aria-modal="true" aria-label="导出">
+      <button class="modal-close" type="button" data-close aria-label="关闭">×</button>
+      <h2>导出已保留的候选</h2>
+      <p class="muted">导出为无损 PNG；文件名和 <code>manifest.jsonl</code> 会记录来源与裁切信息。</p>
+      <label class="check-line">
+        <input type="checkbox" id="export-native-only">
+        <span>仅导出未放大的候选（native-only，源像素不足目标分辨率的会跳过）</span>
+      </label>
+      <label class="field full">
+        <span>输出目录（留空则使用默认目录）</span>
+        <input id="export-out-dir" type="text" placeholder=".bodypart_crop/exports/&lt;job-id&gt;">
+      </label>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn primary" id="btn-export-confirm" type="button">开始导出</button>
+      </div>
+      <pre class="export-result" id="export-result" hidden></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
