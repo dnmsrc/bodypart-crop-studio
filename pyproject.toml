@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bodypart-crop-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Human body-part detection, lossless close-up cropping and human-in-the-loop review for image and video datasets."
 readme = "README.md"
 requires-python = ">=3.10,<3.13"

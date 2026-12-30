@@ -12,6 +12,7 @@ venv/
 htmlcov/
 build/
 dist/
+uv.lock
 
 # Runtime data and exports
 .bodypart_crop/

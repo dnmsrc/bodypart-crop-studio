@@ -4,11 +4,11 @@
 
 [English](README.md) | 简体中文
 
-Bodypart Crop Studio 是一个可由 AI 通过命令行 / JSON API 控制，同时保留人类审批环节的图片/视频数据集裁切工具。它使用 MediaPipe 人体关键点定位外部可见部位（脸、眼、鼻、手、上半身等），自动选出质量最高的候选裁切，在浏览器里批量保留 / 删除，最后只导出被保留的候选为无损 PNG，并生成可追溯的 `manifest.jsonl`。
+Bodypart Crop Studio 是一个可由 AI 通过命令行 / JSON API 控制，同时保留人类审批环节的图片/视频数据集裁切工具。它使用 MediaPipe 人体关键点定位外部可见部位（面部特征、颈、躯干、四肢、手足及左右侧细分部位），自动选出质量最高的候选裁切，在浏览器里批量保留 / 删除，最后只导出被保留的候选为无损 PNG，并生成可追溯的 `manifest.jsonl`。
 
 ## 功能
 
-- **覆盖外部人体部位**：`face`、`head`、`eyes`/`left_eye`/`right_eye`、`nose`、`mouth`、`ears`、`neck`、`shoulders`、`torso`、`upper_body`、`body`、`hands`、`arms`、`legs`、`feet`。
+- **覆盖外部人体部位**：面部、头部、眼/眉/颊/鼻/嘴/下颌/耳、颈、肩、躯干、双臂与双手、双腿与双脚，并支持左右侧和关节细分目标。内脏等不可见结构留待后续版本。
 - **图片与视频**：支持单文件、多个文件和目录；视频按 `--every` 指定帧间隔采样，`--max-scan-frames` 限制每个视频最多扫描帧数。
 - **指定输出分辨率**：`--size 512` 或 `--size 768x1024`。如果源画面中目标区域不足目标像素，会标记为 **需放大（upscaled）**，可用 `--native-only` 在导出时跳过。
 - **无损导出**：扫描阶段就把选中的原生像素裁切保存为 PNG；导出阶段从该 PNG 生成最终结果，不再从压缩视频重新解码。原生裁切尺寸与目标尺寸一致时，导出像素与源画面裁切逐像素相同；最终输出一律 PNG（无 JPEG 有损压缩）。
@@ -17,7 +17,7 @@ Bodypart Crop Studio 是一个可由 AI 通过命令行 / JSON API 控制，同�
 - **无需 GPU**：MediaPipe 在 CPU 上运行；网页服务只用 Python 标准库。
 - **零前端构建**：原生 HTML/CSS/JS，无 CDN、无 Node 构建步骤。
 
-> 说明：本工具只检测**外部可见的身体部位**，不检测内脏。左右手标签来自 MediaPipe 的 handedness 估计，可能受镜像画面影响。
+> 说明：本工具 v1 只检测**外部可见的身体部位**，不检测内脏、血管等不可见结构。躯干/背部/腹部等框为骨骼关键点近似，不等于皮肤分割掩码。左右手标签来自 MediaPipe 的 handedness 估计，可能受镜像画面影响。
 
 ## 安装
 
@@ -106,17 +106,36 @@ bodypart-crop export --job <job-id> --out exports/native-only --native-only
 
 ## 支持的目标部位
 
-仅限外部可见部位：
+仅限外部可见部位；内脏、血管等不可见结构不在 v1 范围内。
 
-`face`、`head`、`eyes`、`left_eye`、`right_eye`、`nose`、`mouth`、`ears`、`left_ear`、`right_ear`、`neck`、`shoulders`、`torso`、`upper_body`、`body`、`hands`、`left_hand`、`right_hand`、`arms`、`left_arm`、`right_arm`、`legs`、`left_leg`、`right_leg`、`feet`、`left_foot`、`right_foot`
+**头部 / 面部**
+
+`face`、`head`、`forehead`、`eyebrows`、`left_eyebrow`、`right_eyebrow`、`eyes`、`left_eye`、`right_eye`、`cheeks`、`left_cheek`、`right_cheek`、`nose`、`mouth`、`chin`、`jaw`、`ears`、`left_ear`、`right_ear`
+
+**颈部 / 躯干**
+
+`neck`、`shoulders`、`chest`、`abdomen`、`back`、`waist`、`hips`、`pelvis`、`buttocks`、`armpits`、`torso`、`upper_body`、`body`
+
+**手臂 / 手**
+
+`arms`、`left_arm`、`right_arm`、`upper_arm`、`left_upper_arm`、`right_upper_arm`、`forearms`、`left_forearm`、`right_forearm`、`elbows`、`left_elbow`、`right_elbow`、`wrists`、`left_wrist`、`right_wrist`、`hands`、`left_hand`、`right_hand`、`palms`、`left_palm`、`right_palm`、`fingers`、`left_fingers`、`right_fingers`、`thumbs`、`left_thumb`、`right_thumb`
+
+**腿 / 脚**
+
+`legs`、`left_leg`、`right_leg`、`thighs`、`left_thigh`、`right_thigh`、`knees`、`left_knee`、`right_knee`、`calves`、`left_calf`、`right_calf`、`shins`、`left_shin`、`right_shin`、`ankles`、`left_ankle`、`right_ankle`、`feet`、`left_foot`、`right_foot`、`toes`、`left_toes`、`right_toes`、`heels`、`left_heel`、`right_heel`、`soles`、`left_sole`、`right_sole`
 
 注意：
 
-- 脸部/眼/鼻/嘴/头部来自 Face Mesh；耳朵框由脸侧轮廓近似估计。
+- 脸部、眼、眉、颊、鼻、嘴、下巴、下颌来自 Face Mesh；耳朵框由脸侧轮廓近似估计。
 - 躯干/四肢来自 Pose 关键点，关键点可见度不足时不会生成候选。
+- 躯干、背部、腹部、腰部、髋部、臀部、腋窝框为**骨骼关键点近似**：定位的是骨架，不是精确皮肤分割掩码；后续可接入专用分割后端。
 - 左右手来自 MediaPipe handedness 估计，镜像画面可能左右相反。
 - 每帧只分析一个主要人脸/人体（手最多两只），以控制 CPU 扫描耗时；多人检测可作为后续可插拔后端扩展。
 - **分辨率受源画面限制**：1080p 视频里只有 140px 宽的脸，无法无损变成 512px；工具会标记 `upscaled: true`，建议在审批界面中筛掉或改拍更近/更高清素材。想要真正的 512px 面部细节，需要源画面本身提供足够像素。
+
+### v1 暂不包含
+
+内脏、血管、脑、心、肝、肺、肠道等不可见结构留待后续版本。MediaPipe 关键点不能可靠定位的细小或纯表面结构（例如牙齿、舌头、指甲、睫毛、头皮/头发、精确皮肤分割轮廓）也暂不作为独立目标。后续可按 `docs/architecture.md` 中的 analyzer 接口接入专用医学分割后端。
 
 ## AI / 自动化控制
 

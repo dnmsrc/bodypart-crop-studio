@@ -1,7 +1,10 @@
 """MediaPipe-based detector for externally visible human body parts.
 
-Models are created lazily, once per analyzer instance, and reused across
-frames. The detector is CPU-friendly and does not require a GPU.
+Models are created lazily, once per analyzer instance, and reused across frames.
+The detector is CPU-friendly and does not require a GPU.
+
+Skeletal targets are approximated from landmarks; they are not pixel-accurate
+segmentation masks. Internal organs are intentionally out of scope for v1.
 """
 
 from __future__ import annotations
@@ -9,12 +12,20 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .geometry import points_bbox, union_boxes
+from .geometry import points_bbox
 from .models import Region
 from .targets import (
     CHIN_INDEX,
     FACE_OVAL_INDICES,
+    FOREHEAD_INDICES,
+    HAND_ALL_INDICES,
+    HAND_FINGER_INDICES,
+    HAND_FINGER_INDICES as FINGERS,
+    HAND_PALM_INDICES,
+    HAND_THUMB_INDICES,
+    JAW_INDICES,
     LEFT_ANKLE,
+    LEFT_CHEEK_INDICES,
     LEFT_EAR_INDICES,
     LEFT_ELBOW,
     LEFT_EYE_INDICES,
@@ -23,10 +34,12 @@ from .targets import (
     LEFT_HIP,
     LEFT_KNEE,
     LEFT_SHOULDER,
+    LEFT_EYEBROW_INDICES,
     LEFT_WRIST,
     MOUTH_INDICES,
     NOSE_INDICES,
     RIGHT_ANKLE,
+    RIGHT_CHEEK_INDICES,
     RIGHT_EAR_INDICES,
     RIGHT_ELBOW,
     RIGHT_EYE_INDICES,
@@ -35,6 +48,7 @@ from .targets import (
     RIGHT_HIP,
     RIGHT_KNEE,
     RIGHT_SHOULDER,
+    RIGHT_EYEBROW_INDICES,
     RIGHT_WRIST,
     targets_need_face,
     targets_need_hands,
@@ -157,9 +171,9 @@ class MediaPipeAnalyzer:
         face_lms = None
         pose_lms = None
         hand_result = None
-        if targets_need_face(targets) or "neck" in targets:
+        if targets_need_face(targets):
             face_lms = self._detect_face(rgb)
-        if targets_need_pose(targets) or ("neck" in targets and face_lms is None):
+        if targets_need_pose(targets):
             pose_lms = self._detect_pose(rgb)
         if targets_need_hands(targets):
             hand_result = self._detect_hands(rgb)
@@ -221,15 +235,17 @@ class MediaPipeAnalyzer:
         h: int,
         precision: str = "landmark",
         note: str = "",
+        confidence: float = 0.95,
+        min_points: int = 2,
     ) -> Region | None:
         pts = self._norm_points(landmarks, indices, w, h)
-        if len(pts) < 2:
+        if len(pts) < min_points:
             return None
         return Region(
             target=target,
             label=label,
             bbox=points_bbox(pts),
-            confidence=0.95,
+            confidence=confidence,
             precision=precision,
             points_used=len(pts),
             note=note,
@@ -261,6 +277,7 @@ class MediaPipeAnalyzer:
         w: int,
         h: int,
         min_points: int = 2,
+        note: str = "",
         extra_points: list[tuple[float, float]] | None = None,
     ) -> Region | None:
         pts, confidence = self._visible_pose_points(pose_lms, indices, w, h)
@@ -275,6 +292,7 @@ class MediaPipeAnalyzer:
             confidence=confidence,
             precision="pose",
             points_used=len(pts),
+            note=note,
         )
 
     # ------------------------------------------------------------------
@@ -291,244 +309,383 @@ class MediaPipeAnalyzer:
     ) -> list[Region]:
         out: list[Region] = []
 
+        # Head / face -------------------------------------------------
+        if target in {"face", "head", "forehead", "eyebrows", "left_eyebrow",
+                       "right_eyebrow", "eyes", "left_eye", "right_eye", "cheeks",
+                       "left_cheek", "right_cheek", "nose", "mouth", "chin", "jaw",
+                       "ears", "left_ear", "right_ear"}:
+            out.extend(self._face_regions(target, face_lms, w, h))
+            return out
+
+        # Neck / torso ------------------------------------------------
+        if target in {"neck", "shoulders", "chest", "abdomen", "back", "waist",
+                      "hips", "pelvis", "buttocks", "armpits", "torso", "upper_body",
+                      "body"}:
+            out.extend(self._pose_torso_regions(target, pose_lms, face_lms, w, h))
+            return out
+
+        # Arms / hands ------------------------------------------------
+        if target in {"arms", "left_arm", "right_arm", "upper_arm", "left_upper_arm",
+                      "right_upper_arm", "forearms", "left_forearm", "right_forearm",
+                      "elbows", "left_elbow", "right_elbow", "wrists", "left_wrist",
+                      "right_wrist"}:
+            out.extend(self._pose_limb_regions(target, pose_lms, w, h))
+            return out
+
+        if target in {"hands", "left_hand", "right_hand", "palms", "left_palm",
+                      "right_palm", "fingers", "left_fingers", "right_fingers",
+                      "thumbs", "left_thumb", "right_thumb"}:
+            out.extend(self._hand_regions(target, hand_result, w, h))
+            return out
+
+        # Legs / feet ------------------------------------------------
+        out.extend(self._pose_leg_regions(target, pose_lms, w, h))
+        return out
+
+    # ------------------------------------------------------------------
+    # FaceMesh groups
+    # ------------------------------------------------------------------
+    def _face_regions(self, target: str, face_lms: Any, w: int, h: int) -> list[Region]:
+        if face_lms is None:
+            return []
+        out: list[Region] = []
+        add = self._face_region
+
         if target == "face":
-            if face_lms is not None:
-                region = self._face_region("face", "face", FACE_OVAL_INDICES, face_lms, w, h)
-                if region:
-                    out.append(region)
+            r = add("face", "face", FACE_OVAL_INDICES, face_lms, w, h)
+            if r: out.append(r)
             return out
-
         if target == "head":
-            if face_lms is not None:
-                pts = self._norm_points(face_lms, FACE_OVAL_INDICES, w, h)
-                pts += self._norm_points(face_lms, LEFT_EAR_INDICES, w, h)
-                pts += self._norm_points(face_lms, RIGHT_EAR_INDICES, w, h)
-                if len(pts) >= 2:
-                    out.append(
-                        Region(
-                            target="head",
-                            label="head",
-                            bbox=points_bbox(pts),
-                            confidence=0.9,
-                            precision="landmark",
-                            points_used=len(pts),
-                        )
-                    )
-            elif pose_lms is not None:
-                region = self._pose_region("head", "head", pose_lms, (0, 2, 5, 7, 8, 9, 10), w, h, 3)
-                if region:
-                    out.append(region)
+            pts = self._norm_points(face_lms, FACE_OVAL_INDICES, w, h)
+            pts += self._norm_points(face_lms, LEFT_EAR_INDICES, w, h)
+            pts += self._norm_points(face_lms, RIGHT_EAR_INDICES, w, h)
+            if len(pts) >= 2:
+                out.append(Region(
+                    target="head", label="head", bbox=points_bbox(pts),
+                    confidence=0.9, precision="landmark", points_used=len(pts),
+                ))
             return out
-
-        if target in {"eyes", "left_eye", "right_eye"}:
-            if face_lms is not None:
-                mapping = {
-                    "left_eye": ("left_eye", LEFT_EYE_INDICES),
-                    "right_eye": ("right_eye", RIGHT_EYE_INDICES),
-                }
-                if target == "eyes":
-                    for label, indices in mapping.values():
-                        region = self._face_region("eyes", label, indices, face_lms, w, h)
-                        if region:
-                            out.append(region)
-                else:
-                    label, indices = mapping[target]
-                    region = self._face_region(target, label, indices, face_lms, w, h)
-                    if region:
-                        out.append(region)
+        if target == "forehead":
+            r = add("forehead", "forehead", FOREHEAD_INDICES, face_lms, w, h, confidence=0.88)
+            if r: out.append(r)
             return out
-
+        if target == "eyebrows":
+            for label, idx in (("left_eyebrow", LEFT_EYEBROW_INDICES),
+                               ("right_eyebrow", RIGHT_EYEBROW_INDICES)):
+                r = add("eyebrows", label, idx, face_lms, w, h, confidence=0.85)
+                if r: out.append(r)
+            return out
+        if target == "left_eyebrow":
+            r = add(target, "left_eyebrow", LEFT_EYEBROW_INDICES, face_lms, w, h, confidence=0.85)
+            if r: out.append(r)
+            return out
+        if target == "right_eyebrow":
+            r = add(target, "right_eyebrow", RIGHT_EYEBROW_INDICES, face_lms, w, h, confidence=0.85)
+            if r: out.append(r)
+            return out
+        if target == "eyes":
+            for label, idx in (("left_eye", LEFT_EYE_INDICES), ("right_eye", RIGHT_EYE_INDICES)):
+                r = add("eyes", label, idx, face_lms, w, h)
+                if r: out.append(r)
+            return out
+        if target == "left_eye":
+            r = add(target, "left_eye", LEFT_EYE_INDICES, face_lms, w, h)
+            if r: out.append(r)
+            return out
+        if target == "right_eye":
+            r = add(target, "right_eye", RIGHT_EYE_INDICES, face_lms, w, h)
+            if r: out.append(r)
+            return out
+        if target == "cheeks":
+            for label, idx in (("left_cheek", LEFT_CHEEK_INDICES), ("right_cheek", RIGHT_CHEEK_INDICES)):
+                r = add("cheeks", label, idx, face_lms, w, h, confidence=0.82)
+                if r: out.append(r)
+            return out
+        if target == "left_cheek":
+            r = add(target, "left_cheek", LEFT_CHEEK_INDICES, face_lms, w, h, confidence=0.82)
+            if r: out.append(r)
+            return out
+        if target == "right_cheek":
+            r = add(target, "right_cheek", RIGHT_CHEEK_INDICES, face_lms, w, h, confidence=0.82)
+            if r: out.append(r)
+            return out
         if target == "nose":
-            if face_lms is not None:
-                region = self._face_region("nose", "nose", NOSE_INDICES, face_lms, w, h)
-                if region:
-                    out.append(region)
+            r = add("nose", "nose", NOSE_INDICES, face_lms, w, h)
+            if r: out.append(r)
             return out
-
         if target == "mouth":
-            if face_lms is not None:
-                region = self._face_region("mouth", "mouth", MOUTH_INDICES, face_lms, w, h)
-                if region:
-                    out.append(region)
+            r = add("mouth", "mouth", MOUTH_INDICES, face_lms, w, h)
+            if r: out.append(r)
             return out
+        if target == "chin":
+            chin_idx = (CHIN_INDEX, 148, 150, 176, 136, 172, 58)
+            r = add("chin", "chin", chin_idx, face_lms, w, h, precision="landmark", confidence=0.8, min_points=2)
+            if r: out.append(r)
+            return out
+        if target == "jaw":
+            r = add("jaw", "jaw", JAW_INDICES, face_lms, w, h, precision="approx", confidence=0.82)
+            if r: out.append(r)
+            return out
+        if target == "ears":
+            for label, idx in (("left_ear", LEFT_EAR_INDICES), ("right_ear", RIGHT_EAR_INDICES)):
+                r = add("ears", label, idx, face_lms, w, h, precision="approx",
+                        note="Estimated from face-mesh side contours.")
+                if r: out.append(r)
+            return out
+        if target in {"left_ear", "right_ear"}:
+            idx = LEFT_EAR_INDICES if target == "left_ear" else RIGHT_EAR_INDICES
+            r = add(target, target, idx, face_lms, w, h, precision="approx",
+                    note="Estimated from face-mesh side contours.")
+            if r: out.append(r)
+        return out
 
-        if target in {"ears", "left_ear", "right_ear"}:
-            mapping = {
-                "left_ear": LEFT_EAR_INDICES,
-                "right_ear": RIGHT_EAR_INDICES,
-            }
-            if target == "ears":
-                for label, indices in mapping.items():
-                    if face_lms is not None:
-                        region = self._face_region(
-                            "ears", label, indices, face_lms, w, h,
-                            precision="approx", note="Estimated from face-mesh side contours.",
-                        )
-                        if region:
-                            out.append(region)
-            else:
-                if face_lms is not None:
-                    region = self._face_region(
-                        target, target, mapping[target], face_lms, w, h,
-                        precision="approx", note="Estimated from face-mesh side contours.",
-                    )
-                    if region:
-                        out.append(region)
-                elif pose_lms is not None:
-                    index = 7 if target == "left_ear" else 8
-                    region = self._pose_region(target, target, pose_lms, (index,), w, h, 1)
-                    if region:
-                        out.append(region)
-            return out
+    # ------------------------------------------------------------------
+    # Pose groups: neck / torso
+    # ------------------------------------------------------------------
+    def _pose_torso_regions(
+        self, target: str, pose_lms: Any, face_lms: Any, w: int, h: int
+    ) -> list[Region]:
+        if pose_lms is None:
+            return []
+        note = "Skeletal approximation; skin/body contour is not segmented."
+        out: list[Region] = []
+        shoulders = (LEFT_SHOULDER, RIGHT_SHOULDER)
+        hips = (LEFT_HIP, RIGHT_HIP)
 
         if target == "neck":
             pts: list[tuple[float, float]] = []
             if face_lms is not None:
-                chin = self._norm_points(face_lms, (CHIN_INDEX,), w, h)
-                pts.extend(chin)
-            if pose_lms is not None:
-                shoulder_pts, _ = self._visible_pose_points(pose_lms, (LEFT_SHOULDER, RIGHT_SHOULDER), w, h)
-                pts.extend(shoulder_pts)
-                if not pts:
-                    ear_pts, _ = self._visible_pose_points(pose_lms, (7, 8), w, h)
-                    pts.extend(ear_pts)
+                pts.extend(self._norm_points(face_lms, (CHIN_INDEX,), w, h))
+            shoulder_pts, _ = self._visible_pose_points(pose_lms, shoulders, w, h)
+            pts.extend(shoulder_pts)
             if len(pts) >= 2:
-                out.append(
-                    Region(
-                        target="neck",
-                        label="neck",
-                        bbox=points_bbox(pts),
-                        confidence=0.8,
-                        precision="landmark",
-                        points_used=len(pts),
-                    )
-                )
+                out.append(Region(
+                    target="neck", label="neck", bbox=points_bbox(pts),
+                    confidence=0.8, precision="landmark", points_used=len(pts),
+                ))
             return out
 
         if target == "shoulders":
-            if pose_lms is not None:
-                region = self._pose_region("shoulders", "shoulders", pose_lms, (LEFT_SHOULDER, RIGHT_SHOULDER), w, h, 2)
-                if region:
-                    out.append(region)
+            r = self._pose_region(target, "shoulders", pose_lms, shoulders, w, h, 2)
+            if r: out.append(r)
             return out
-
+        if target == "chest":
+            r = self._pose_region(target, "chest", pose_lms, shoulders + hips, w, h, 3, note=note)
+            if r: out.append(r)
+            return out
+        if target == "abdomen":
+            r = self._pose_region(target, "abdomen", pose_lms, shoulders + hips, w, h, 3, note=note)
+            if r: out.append(r)
+            return out
+        if target == "back":
+            r = self._pose_region(target, "back", pose_lms, shoulders + hips, w, h, 3, note=note)
+            if r: out.append(r)
+            return out
+        if target == "waist":
+            r = self._pose_region(target, "waist", pose_lms, shoulders + hips, w, h, 3, note=note)
+            if r: out.append(r)
+            return out
+        if target == "hips":
+            r = self._pose_region(target, "hips", pose_lms, hips, w, h, 2, note=note)
+            if r: out.append(r)
+            return out
+        if target == "pelvis":
+            r = self._pose_region(target, "pelvis", pose_lms, hips, w, h, 2, note=note)
+            if r: out.append(r)
+            return out
+        if target == "buttocks":
+            r = self._pose_region(target, "buttocks", pose_lms, hips, w, h, 2, note=note)
+            if r: out.append(r)
+            return out
+        if target == "armpits":
+            for label, indices in (("left_armpit", (LEFT_SHOULDER, LEFT_ELBOW)),
+                                  ("right_armpit", (RIGHT_SHOULDER, RIGHT_ELBOW))):
+                r = self._pose_region(target, label, pose_lms, indices, w, h, 2, note=note)
+                if r: out.append(r)
+            return out
         if target == "torso":
-            if pose_lms is not None:
-                region = self._pose_region(
-                    "torso", "torso", pose_lms,
-                    (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP),
-                    w, h, 3,
-                )
-                if region:
-                    out.append(region)
+            r = self._pose_region(target, "torso", pose_lms, shoulders + hips, w, h, 3)
+            if r: out.append(r)
             return out
-
         if target == "upper_body":
-            if pose_lms is not None:
-                extra: list[tuple[float, float]] = []
-                if face_lms is not None:
-                    extra = self._norm_points(face_lms, FACE_OVAL_INDICES, w, h)
-                region = self._pose_region(
-                    "upper_body", "upper_body", pose_lms,
-                    (0, 2, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 24),
-                    w, h, 3, extra_points=extra,
-                )
-                if region:
-                    out.append(region)
+            extra: list[tuple[float, float]] = []
+            if face_lms is not None:
+                extra = self._norm_points(face_lms, FACE_OVAL_INDICES, w, h)
+            r = self._pose_region(
+                target, "upper_body", pose_lms,
+                (0, 2, 5, 7, 8, 9, 10) + shoulders + (LEFT_ELBOW, RIGHT_ELBOW, LEFT_WRIST, RIGHT_WRIST) + hips,
+                w, h, 3, extra_points=extra,
+            )
+            if r: out.append(r)
             return out
 
-        if target == "body":
-            if pose_lms is not None:
-                all_indices = tuple(range(33))
-                pts, confidence = self._visible_pose_points(pose_lms, all_indices, w, h)
-                # Require a reasonably complete person, not just a face fragment.
-                core_visible = any(
-                    idx < len(pose_lms) and float(getattr(pose_lms[idx], "visibility", 1.0)) >= self.min_visibility
-                    for idx in (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
-                )
-                if len(pts) >= 6 and core_visible:
-                    out.append(
-                        Region(
-                            target="body",
-                            label="body",
-                            bbox=points_bbox(pts),
-                            confidence=confidence,
-                            precision="pose",
-                            points_used=len(pts),
-                        )
-                    )
-            return out
+        # body
+        all_indices = tuple(range(33))
+        pts, confidence = self._visible_pose_points(pose_lms, all_indices, w, h)
+        core_visible = any(
+            idx < len(pose_lms) and float(getattr(pose_lms[idx], "visibility", 1.0)) >= self.min_visibility
+            for idx in (LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP)
+        )
+        if len(pts) >= 6 and core_visible:
+            out.append(Region(
+                target="body", label="body", bbox=points_bbox(pts),
+                confidence=confidence, precision="pose", points_used=len(pts),
+            ))
+        return out
 
-        if target in {"hands", "left_hand", "right_hand"}:
-            if hand_result is None:
-                return out
-            for index, hand_landmarks in enumerate(hand_result.multi_hand_landmarks):
-                pts = self._norm_points(hand_landmarks.landmark, tuple(range(21)), w, h)
-                if len(pts) < 5:
-                    continue
-                label = "hand"
-                confidence = 0.8
-                try:
-                    classification = hand_result.multi_handedness[index].classification[0]
-                    label = "left_hand" if classification.label.lower() == "left" else "right_hand"
-                    confidence = float(classification.score)
-                except Exception:
-                    pass
-                if target in {"left_hand", "right_hand"} and label != target:
-                    continue
-                if confidence < self.min_detection_confidence:
-                    continue
-                out.append(
-                    Region(
-                        target=target,
-                        label=label,
-                        bbox=points_bbox(pts),
-                        confidence=confidence,
-                        precision="hand",
-                        points_used=len(pts),
-                    )
-                )
-            return out
+    # ------------------------------------------------------------------
+    # Pose groups: arms
+    # ------------------------------------------------------------------
+    def _pose_limb_regions(self, target: str, pose_lms: Any, w: int, h: int) -> list[Region]:
+        if pose_lms is None:
+            return []
 
-        if target in {"arms", "left_arm", "right_arm"}:
-            if pose_lms is not None:
-                sides = []
-                if target in {"arms", "left_arm"}:
-                    sides.append(("left_arm", (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST)))
-                if target in {"arms", "right_arm"}:
-                    sides.append(("right_arm", (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST)))
-                for label, indices in sides:
-                    region = self._pose_region(target, label, pose_lms, indices, w, h, 2)
-                    if region:
-                        out.append(region)
-            return out
+        side = None
+        suffix = target
+        if target.startswith("left_"):
+            side, suffix = "left", target[5:]
+        elif target.startswith("right_"):
+            side, suffix = "right", target[6:]
 
-        if target in {"legs", "left_leg", "right_leg"}:
-            if pose_lms is not None:
-                sides = []
-                if target in {"legs", "left_leg"}:
-                    sides.append(("left_leg", (LEFT_HIP, LEFT_KNEE, LEFT_ANKLE)))
-                if target in {"legs", "right_leg"}:
-                    sides.append(("right_leg", (RIGHT_HIP, RIGHT_KNEE, RIGHT_ANKLE)))
-                for label, indices in sides:
-                    region = self._pose_region(target, label, pose_lms, indices, w, h, 2)
-                    if region:
-                        out.append(region)
-            return out
+        group_aliases = {
+            "arm": "arms", "upper_arm": "upper_arm", "forearm": "forearms",
+            "elbow": "elbows", "wrist": "wrists",
+        }
+        group = group_aliases.get(suffix, suffix)
+        group_indices: dict[str, dict[str, tuple[int, ...]]] = {
+            "arms": {"left": (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST),
+                     "right": (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST)},
+            "upper_arm": {"left": (LEFT_SHOULDER, LEFT_ELBOW),
+                           "right": (RIGHT_SHOULDER, RIGHT_ELBOW)},
+            "forearms": {"left": (LEFT_ELBOW, LEFT_WRIST),
+                         "right": (RIGHT_ELBOW, RIGHT_WRIST)},
+            "elbows": {"left": (LEFT_SHOULDER, LEFT_ELBOW, LEFT_WRIST),
+                       "right": (RIGHT_SHOULDER, RIGHT_ELBOW, RIGHT_WRIST)},
+            "wrists": {"left": (LEFT_ELBOW, LEFT_WRIST),
+                       "right": (RIGHT_ELBOW, RIGHT_WRIST)},
+        }
+        if group not in group_indices:
+            return []
 
-        if target in {"feet", "left_foot", "right_foot"}:
-            if pose_lms is not None:
-                sides = []
-                if target in {"feet", "left_foot"}:
-                    sides.append(("left_foot", (LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX)))
-                if target in {"feet", "right_foot"}:
-                    sides.append(("right_foot", (RIGHT_ANKLE, RIGHT_HEEL, RIGHT_FOOT_INDEX)))
-                for label, indices in sides:
-                    region = self._pose_region(target, label, pose_lms, indices, w, h, 2)
-                    if region:
-                        out.append(region)
-            return out
+        sides = [side] if side else ["left", "right"]
+        out: list[Region] = []
+        for side_name in sides:
+            indices = group_indices[group][side_name]
+            region = self._pose_region(target, f"{side_name}_{group}", pose_lms, indices, w, h, 1)
+            if region:
+                out.append(region)
+        return out
 
+    # ------------------------------------------------------------------
+    # Hand groups
+    # ------------------------------------------------------------------
+    def _hand_regions(self, target: str, hand_result: Any, w: int, h: int) -> list[Region]:
+        if hand_result is None:
+            return []
+        group_indices: dict[str, tuple[int, ...]] = {
+            "hands": HAND_ALL_INDICES,
+            "palms": HAND_PALM_INDICES,
+            "fingers": FINGERS,
+            "thumbs": HAND_THUMB_INDICES,
+        }
+        aggregate = {
+            "hands": "hands", "palms": "palms", "fingers": "fingers", "thumbs": "thumbs",
+        }
+        side_group = {
+            "left_hand": ("hands", "left"), "right_hand": ("hands", "right"),
+            "left_palm": ("palms", "left"), "right_palm": ("palms", "right"),
+            "left_fingers": ("fingers", "left"), "right_fingers": ("fingers", "right"),
+            "left_thumb": ("thumbs", "left"), "right_thumb": ("thumbs", "right"),
+        }
+        group = aggregate.get(target)
+        side = None
+        if target in side_group:
+            group, side = side_group[target]
+        indices = group_indices[group]
+        out: list[Region] = []
+
+        for index, hand_landmarks in enumerate(hand_result.multi_hand_landmarks):
+            pts = self._norm_points(hand_landmarks.landmark, indices, w, h)
+            if len(pts) < 2:
+                continue
+            label = "hand"
+            confidence = 0.8
+            try:
+                classification = hand_result.multi_handedness[index].classification[0]
+                label = "left_hand" if classification.label.lower() == "left" else "right_hand"
+                confidence = float(classification.score)
+            except Exception:
+                pass
+            if side and label != f"{side}_hand":
+                continue
+            display_label = f"{label}_{group}" if group != "hands" else label
+            if confidence < self.min_detection_confidence:
+                continue
+            out.append(Region(
+                target=target,
+                label=display_label,
+                bbox=points_bbox(pts),
+                confidence=confidence,
+                precision="hand",
+                points_used=len(pts),
+                note="Handedness is estimated and may be mirrored.",
+            ))
+        return out
+
+    # ------------------------------------------------------------------
+    # Pose groups: legs / feet
+    # ------------------------------------------------------------------
+    def _pose_leg_regions(self, target: str, pose_lms: Any, w: int, h: int) -> list[Region]:
+        if pose_lms is None:
+            return []
+
+        side = None
+        suffix = target
+        if target.startswith("left_"):
+            side, suffix = "left", target[5:]
+        elif target.startswith("right_"):
+            side, suffix = "right", target[6:]
+
+        group_aliases = {
+            "leg": "legs", "thigh": "thighs", "knee": "knees", "calf": "calves",
+            "shin": "shins", "ankle": "ankles", "foot": "feet", "toe": "toes",
+            "heel": "heels", "sole": "soles",
+        }
+        group = group_aliases.get(suffix, suffix)
+        group_index_order: dict[str, tuple[int, ...]] = {
+            "legs": (LEFT_HIP, LEFT_KNEE, LEFT_ANKLE),
+            "thighs": (LEFT_HIP, LEFT_KNEE),
+            "knees": (LEFT_HIP, LEFT_KNEE, LEFT_ANKLE),
+            "calves": (LEFT_KNEE, LEFT_ANKLE),
+            "shins": (LEFT_KNEE, LEFT_ANKLE),
+            "ankles": (LEFT_KNEE, LEFT_ANKLE),
+            "feet": (LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX),
+            "toes": (LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX),
+            "heels": (LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX),
+            "soles": (LEFT_ANKLE, LEFT_HEEL, LEFT_FOOT_INDEX),
+        }
+        if group not in group_index_order:
+            return []
+
+        sides = [side] if side else ["left", "right"]
+        mirror = {
+            LEFT_SHOULDER: RIGHT_SHOULDER, LEFT_ELBOW: RIGHT_ELBOW, LEFT_WRIST: RIGHT_WRIST,
+            LEFT_HIP: RIGHT_HIP, LEFT_KNEE: RIGHT_KNEE, LEFT_ANKLE: RIGHT_ANKLE,
+            LEFT_HEEL: RIGHT_HEEL, LEFT_FOOT_INDEX: RIGHT_FOOT_INDEX,
+        }
+        out: list[Region] = []
+        for side_name in sides:
+            base_indices = group_index_order[group]
+            if side_name == "right":
+                indices = tuple(mirror[idx] for idx in base_indices)
+            else:
+                indices = base_indices
+            note = ""
+            if group in {"soles", "toes", "heels"}:
+                note = "Visible only when the body part faces the camera."
+            region = self._pose_region(target, f"{side_name}_{group}", pose_lms, indices, w, h, 1, note=note)
+            if region:
+                out.append(region)
         return out
 
 

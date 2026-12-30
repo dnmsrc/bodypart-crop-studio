@@ -21,7 +21,7 @@ CLI / HTTP API / Browser UI
 |---|---|
 | `targets.py` | Target aliases, landmark index groups, default margins, backend requirements |
 | `geometry.py` | Bounding boxes, margin expansion, aspect-ratio fitting, frame clamping |
-| `analyzer.py` | MediaPipe wrapper: face, eyes, nose, mouth, ears, head, neck, pose body parts, hands |
+| `analyzer.py` | MediaPipe wrapper: face mesh details, pose torso/limb targets, hand sub-regions, left/right side filtering |
 | `pipeline.py` | Input discovery, image/video frame sampling, candidate scoring and top-K selection, preview/context generation |
 | `store.py` | Job directories, atomic JSON writes, review decisions, lossless export and manifest |
 | `server.py` | Local HTTP JSON API and static UI serving; single background scan at a time |

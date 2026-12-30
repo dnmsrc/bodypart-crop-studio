@@ -10,7 +10,7 @@ It is designed for pipelines where a model can drive the scanning and export ove
 
 ## Features
 
-- **One detector for external human anatomy** — face, head, eyes (left/right), nose, mouth, ears, neck, shoulders, torso, upper body, full body, hands, arms, legs, and feet.
+- **One detector for external human anatomy** — face, head, facial features, neck, shoulders, torso, arms/hands, legs/feet, and left/right side-specific targets. Internal organs are deferred to a later phase.
 - **Images and videos** — scan single files, batches, or directories; video frame sampling is configurable (`--every`, `--max-scan-frames`).
 - **Target resolution with quality flags** — request e.g. `512x512` or `768x1024`. Candidates whose native crop has fewer pixels than the target are clearly flagged as **needs upscaling** and can be excluded from export with `--native-only`.
 - **Lossless export** — final crops are written as PNG. The scan stores each selected candidate's native crop as a lossless PNG first, so the export never re-reads a compressed video frame. When the native crop already equals the target size, exported pixels are bit-for-bit identical to the source crop.
@@ -113,17 +113,36 @@ bodypart-crop export --job <job-id> --out exports/native-only --native-only
 
 ## Supported targets
 
-External, visible areas only (no internal organs):
+External, visible anatomy only. Internal organs, vascular structures, and non-visible anatomy are not in v1.
 
-`face`, `head`, `eyes`, `left_eye`, `right_eye`, `nose`, `mouth`, `ears`, `left_ear`, `right_ear`, `neck`, `shoulders`, `torso`, `upper_body`, `body`, `hands`, `left_hand`, `right_hand`, `arms`, `left_arm`, `right_arm`, `legs`, `left_leg`, `right_leg`, `feet`, `left_foot`, `right_foot`
+**Head / face**
+
+`face`, `head`, `forehead`, `eyebrows`, `left_eyebrow`, `right_eyebrow`, `eyes`, `left_eye`, `right_eye`, `cheeks`, `left_cheek`, `right_cheek`, `nose`, `mouth`, `chin`, `jaw`, `ears`, `left_ear`, `right_ear`
+
+**Neck / torso**
+
+`neck`, `shoulders`, `chest`, `abdomen`, `back`, `waist`, `hips`, `pelvis`, `buttocks`, `armpits`, `torso`, `upper_body`, `body`
+
+**Arms / hands**
+
+`arms`, `left_arm`, `right_arm`, `upper_arm`, `left_upper_arm`, `right_upper_arm`, `forearms`, `left_forearm`, `right_forearm`, `elbows`, `left_elbow`, `right_elbow`, `wrists`, `left_wrist`, `right_wrist`, `hands`, `left_hand`, `right_hand`, `palms`, `left_palm`, `right_palm`, `fingers`, `left_fingers`, `right_fingers`, `thumbs`, `left_thumb`, `right_thumb`
+
+**Legs / feet**
+
+`legs`, `left_leg`, `right_leg`, `thighs`, `left_thigh`, `right_thigh`, `knees`, `left_knee`, `right_knee`, `calves`, `left_calf`, `right_calf`, `shins`, `left_shin`, `right_shin`, `ankles`, `left_ankle`, `right_ankle`, `feet`, `left_foot`, `right_foot`, `toes`, `left_toes`, `right_toes`, `heels`, `left_heel`, `right_heel`, `soles`, `left_sole`, `right_sole`
 
 Notes:
 
-- Face/eye/nose/mouth/head regions come from MediaPipe Face Mesh. Ear boxes are approximate boxes around side contour landmarks.
+- Face, eye, brow, cheek, nose, mouth, chin, and jaw regions come from MediaPipe Face Mesh. Ear boxes are approximate boxes around side contour landmarks.
 - Pose-based regions use MediaPipe Pose landmarks and visibility thresholds; a region is skipped if too few landmarks are visible.
+- Torso, back, abdomen, waist, hip, buttock and armpit boxes are **skeletal approximations**: they locate the skeleton, not a precise skin segmentation mask. A dedicated segmentation backend can be added in a later phase.
 - Left/right hand labels use MediaPipe's handedness estimate; accuracy depends on image orientation and mirroring.
 - One primary face/pose is analyzed per frame; handedness supports up to two hands. This keeps CPU scanning fast. Multi-person detection can be added in a future plugin backend.
 - **Resolution is limited by the source.** The detector never invents detail: when a face is only 140 px wide in a 1080p video, asking for a 512 px crop is an upscale and is marked `upscaled: true`. For true 512 px facial detail, capture closer or use higher-resolution source footage. The approval UI makes this trade-off visible before export.
+
+### Not in v1
+
+Internal organs, blood vessels, brain, heart, liver, lungs, intestines, and other non-visible anatomy are deferred to a later phase. Very small or surface-only structures that MediaPipe landmarks do not localize reliably (for example teeth, tongue, nails, eyelashes, scalp/hair, and exact skin segmentation contours) are also not exposed as separate targets yet. A dedicated medical segmentation backend can be added through the analyzer interface described in `docs/architecture.md`.
 
 ## AI / automation control
 

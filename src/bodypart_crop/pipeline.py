@@ -265,7 +265,7 @@ def run_scan(
                     if region.target not in config.targets:
                         continue
                     bbox = tuple(float(v) for v in region.bbox)
-                    if bbox[2] - bbox[0] < 2 or bbox[3] - bbox[1] < 2:
+                    if bbox[2] < bbox[0] or bbox[3] < bbox[1]:
                         continue
                     margin = config.margin if config.margin is not None else DEFAULT_MARGINS.get(region.target, 0.15)
                     try:
